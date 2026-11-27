@@ -76,7 +76,7 @@ Ejemplo de una historia recibida con su fecha, hora y Story ID.
 -  🎯 **Activar o desactivar Multimedia:** permite elegir si queremos que las historias se envien al chat de telegram
 - 💾 **Sesiones independientes y persistentes:** cada cuenta conserva su archivo de autenticación, su estado y sus asociaciones entre reinicios.
 
----
+
 
 
 ## 🆕 Mejoras v4
@@ -95,38 +95,45 @@ El instalador permite configurar una cuenta de MEGA para guardar los respaldos. 
 Desde **Backups → Recuperar clave VC** podés descargar un archivo `.age` con la contraseña de VeraCrypt cifrada. Para abrirlo en tu PC necesitás tu **llave privada** y la **contraseña personal** que la protege. La llave privada permanece bajo tu control: no se incluye en el `.age` ni se envía al bot o al servidor.
 
 
+## 🪪 Creación y gestión de sesiones
+
+Desde una computadora con Windows e interfaz gráfica, ejecutar
+`CREAR_SESSION.bat` para registrar cada cuenta de Instagram de forma independiente.
+
+**Funcionamiento:**
+
+- El script abre el navegador localmente para iniciar sesión en Instagram.
+- Al detectar una cookie de sesión válida, registra y transfiere automáticamente la sesión al servidor.
+- Una vez completada la transferencia, reinicia el servicio del bot para aplicar los cambios.
+
+Estos scripts de automatización permiten **crear, renovar y eliminar sesiones**
+sin necesidad de acceder al servidor ni transferir archivos manualmente.
+
+> [!IMPORTANT]
+> Es necesario descargar e instalar [WinSCP](https://winscp.net/eng/download.php)
+> en Windows, ya que se utiliza para establecer la conexión con el servidor
+> y realizar la transferencia segura de archivos.
+
+## 📱👁️ Stories y registro de visualizaciones
+
+La consulta de Stories se realiza mediante los datos proporcionados
+por Instagram Web, descargando el contenido directamente desde sus
+URLs multimedia, sin utilizar el visor convencional de Instagram.
+
+El sistema no ejecuta deliberadamente solicitudes destinadas a
+registrar visualizaciones de Stories.
+
+> [!IMPORTANT]
+> Instagram puede modificar sus mecanismos internos de consulta,
+> seguimiento y registro de visualizaciones en cualquier momento.
+> Por lo tanto, este método no garantiza el anonimato absoluto
+> ni la ausencia de registros de visualización.
+> Su comportamiento está sujeto a futuros cambios en la plataforma.
 
 
 
-## 🛡️ Sistema multi-autenticación 
 
-StoryPulse no inicia sesión con usuario y contraseña cada vez que realiza una consulta. Reutiliza sesiones web autenticadas manualmente y mantiene sus cookies separadas por cuenta.
-
-### Cómo se generan las sesiones
-
-Desde una computadora con interfaz gráfica se ejecuta `crear_session.py`. Para registrar cuentas independientes:
-
-```bash
-python crear_session.py
-python crear_session.py --cuenta cuenta_respaldo
-```
-
-
-## Stories y visualizaciones
-
-StoryPulse no abre deliberadamente el visor convencional de Stories utilizado normalmente desde la aplicación o la página de Instagram.
-
-Las Stories se consultan a través de los datos proporcionados por Instagram Web y posteriormente el contenido se descarga desde sus URLs multimedia.
-
-El código tampoco ejecuta deliberadamente solicitudes cuyo objetivo específico sea registrar una visualización.
-
-Sin embargo, el funcionamiento interno de Instagram puede cambiar en cualquier momento.
-
-Por este motivo no debe considerarse una garantía permanente de anonimato ni asegurarse que futuras modificaciones de Instagram no cambien este comportamiento.
-
----
-
-## Publicaciones
+## 🖼️ Publicaciones
 
 StoryPulse también permite descargar publicaciones de perfiles mediante Instagram Web.
 
@@ -152,7 +159,7 @@ Los archivos son almacenados localmente en el servidor para permitir su conserva
 
 ---
 
-## Highlights o historias destacadas
+## 📌 Highlights o historias destacadas
 
 Desde **Historias destacadas** en el menú principal se elige un perfil agregado para descargar sus carruseles de destacadas. La consulta utiliza la sesión preferida y, si hace falta, otra sesión con acceso registrado al perfil.
 
@@ -174,7 +181,7 @@ La antirepetición conserva el ID del carrusel y el ID original de cada Story. R
 
 ---
 
-## Estado de las sesiones
+## 🟢 Estado de las sesiones
 
 La opción **Estado** de Telegram comprueba el feed autenticado de cada sesión habilitada. Muestra el progreso, el resultado actual de cada cuenta y un resumen de perfiles y programaciones.
 
