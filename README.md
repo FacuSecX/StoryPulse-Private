@@ -90,7 +90,7 @@ En conjunto, estas mejoras buscan darle **mayor autonomía al bot**, ayudándolo
 
 ## Seguridad y Backups
 
-El instalador permite configurar una cuenta de MEGA para guardar los respaldos. Los backups pueden ejecutarse manualmente o de forma programada: el bot cifra el contenido con VeraCrypt, lo sube a MEGA y actualiza el botón de descarga. También elimina las copias antiguas para liberar espacio. Debe quedar capacidad suficiente para subir el nuevo respaldo antes de borrar el anterior.
+El instalador permite configurar una cuenta de MEGA para guardar los respaldos. Los backups pueden ejecutarse manualmente o de forma programada: el bot cifra el contenido con VeraCrypt, lo sube a MEGA y actualiza el botón de descarga. También elimina las copias antiguas para liberar espacio. Debe quedar capacidad suficiente para subir el nuevo respaldo antes de borrar el anterior. El plan gratuito de MEGA nos otorga 20 GB de espacio, eso significa que cada backup no debería exceder los 10 GB para poder subir el nuevo y eliminar el anterior.
 
 Desde **Backups → Recuperar clave VC** podés descargar un archivo `.age` con la contraseña de VeraCrypt cifrada. Para abrirlo en tu PC necesitás tu **llave privada** y la **contraseña personal** que la protege. La llave privada permanece bajo tu control: no se incluye en el `.age` ni se envía al bot o al servidor.
 
