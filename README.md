@@ -79,14 +79,13 @@ Ejemplo de una historia recibida con su fecha, hora y Story ID.
 ---
 
 
-# Mejoras v4
+## Mejoras v4
 
-Se añadió una modalidad de programación para perfiles individuales y grupos que varía los horarios y, en los grupos, el orden de los perfiles. Esto busca reducir los patrones repetitivos que Instagram puede identificar como comportamiento automático.
+Se añadió una modalidad de programación para perfiles individuales y grupos que **aleatoriza los horarios de ejecución** y, en las revisiones grupales, **el orden en que se consultan los perfiles**. Esto busca reducir los patrones repetitivos que Instagram puede identificar como comportamiento automático.
 
 El bot también dispone de **tres métodos para obtener los datos**: si el primero falla, puede continuar con el segundo y luego con el tercero.
 
 En conjunto, estas mejoras buscan darle **mayor autonomía al bot**, ayudándolo a recuperarse de fallos y a mantener las sesiones más estables, con menos intervención manual. Aun así, Instagram puede solicitar una verificación en alguna cuenta.
-
 
 
 
