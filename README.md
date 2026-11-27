@@ -87,6 +87,31 @@ El bot también dispone de **tres métodos para obtener los datos**: si el prime
 
 En conjunto, estas mejoras buscan darle **mayor autonomía al bot**, ayudándolo a recuperarse de fallos y a mantener las sesiones más estables, con menos intervención manual. Aun así, Instagram puede solicitar una verificación en alguna cuenta.
 
+## 🛡️ Sistema de multiautenticación
+
+Permite mantener múltiples sesiones de Instagram activas simultáneamente
+dentro del mismo bot, mejorando su autonomía y tolerancia a fallos
+mediante un sistema de sesiones preferidas y de respaldo.
+
+- **Perfiles privados:** al añadir un perfil, el bot verifica qué sesiones
+  tienen acceso autorizado. Asigna automáticamente una sesión como
+  preferida y las demás con acceso como respaldo.
+
+- **Perfiles públicos:** se asigna una sesión preferida por defecto
+  y se registran las demás sesiones disponibles como respaldo.
+
+- **Gestión automática de sesiones:** ante un fallo de conexión o una
+  sesión expirada, el bot utiliza otra sesión válida. Si la consulta
+  resulta exitosa, esta pasa a ser la sesión preferida del perfil.
+
+- **Bloqueos y CAPTCHA:** las sesiones afectadas quedan temporalmente
+  suspendidas hasta su recuperación o validación.
+
+> [!NOTE]
+> **Objetivo:** garantizar una mayor autonomía, estabilidad y continuidad
+> operativa del bot, reduciendo la dependencia de una única sesión
+> y minimizando la necesidad de intervención manual.
+
 
 ## 💾 Seguridad y Backups 
 
