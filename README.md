@@ -88,6 +88,15 @@ El bot también dispone de **tres métodos para obtener los datos**: si el prime
 En conjunto, estas mejoras buscan darle **mayor autonomía al bot**, ayudándolo a recuperarse de fallos y a mantener las sesiones más estables, con menos intervención manual. Aun así, Instagram puede solicitar una verificación en alguna cuenta.
 
 
+## Seguridad y Backups
+
+El instalador permite configurar una cuenta de MEGA para guardar los respaldos. Los backups pueden ejecutarse manualmente o de forma programada: el bot cifra el contenido con VeraCrypt, lo sube a MEGA y actualiza el botón de descarga. También elimina las copias antiguas para liberar espacio. Debe quedar capacidad suficiente para subir el nuevo respaldo antes de borrar el anterior.
+
+Desde **Backups → Recuperar clave VC** podés descargar un archivo `.age` con la contraseña de VeraCrypt cifrada. Para abrirlo en tu PC necesitás tu **llave privada** y la **contraseña personal** que la protege. La llave privada permanece bajo tu control: no se incluye en el `.age` ni se envía al bot o al servidor.
+
+
+
+
 
 ## Sistema multi-autenticación
 
