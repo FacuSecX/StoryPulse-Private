@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================

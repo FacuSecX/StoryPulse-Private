@@ -1,8 +1,19 @@
 @echo off
+REM ==========================================
+REM StoryPulse Private v4.0
+REM Created by FacuSecX
+REM https://github.com/FacuSecX/StoryPulse-Private
+REM ==========================================
+
 setlocal
 title StoryPulse - Crear y registrar una sesion nueva en el VPS
 cd /d "%~dp0"
 chcp 65001 >nul
+if not exist "%~dp0session_vps_transport.py" (
+    echo Falta session_vps_transport.py. No se modifico ninguna sesion.
+    pause
+    exit /b 1
+)
 echo Conexion compartida: vps_connection.local.json
 echo Para configurarla por primera vez: CONFIGURAR_VPS.bat
 echo.

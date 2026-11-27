@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================
@@ -26,6 +26,7 @@ from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 
 BASE = Path(__file__).resolve().parent
+from session_vps_transport import comando_administrativo
 from vps_connection import (
     Conexion, cargar_conexion, comillas_winscp,
     comando_python_remoto, ejecutar_winscp,
@@ -179,7 +180,7 @@ def renovar_local(sesion: SesionLocal, perfil: PerfilLocal, base: Path = BASE, e
     backup = base / ".renovacion_backup" / sesion.archivo.name
     backup.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(sesion.archivo, backup)
-    comando = [sys.executable, str(base / "crear_session.py"), "--cuenta", sesion.id,
+    comando = [sys.executable, "-X", "utf8", "-u", "-B", str(base / "crear_session.py"), "--cuenta", sesion.id,
                "--navegador", perfil.navegador, "--perfil", str(perfil.carpeta),
                "--archivo-sesion", str(sesion.archivo), "--espera", str(espera),
                "--subida-automatica"]
@@ -200,7 +201,7 @@ def preparar_registro_remoto(destino, identificador, username):
     import json, sys
     from pathlib import Path
     base = destino.parent.parent.resolve()
-    sys.path.insert(0, str(base))
+    sys.path.insert(0, globals().get('_SP_CODE_DIR', str(base)))
     import instagram_sessions as sesiones
     ruta = sesiones.ruta_configuracion()
     existentes = sesiones.listar_sesiones(incluir_deshabilitadas=True)
@@ -225,11 +226,22 @@ def preparar_registro_remoto(destino, identificador, username):
 
 
 DEPLOY_REMOTO = REGISTRO_REMOTO + r'''
-import hashlib, json, os, pwd, shutil, subprocess, time
+import hashlib, json, os, pwd, shutil, stat, subprocess, tempfile, time
 from pathlib import Path
 d = json.loads(__import__("base64").b64decode(DATOS))
 temporal, destino, respaldo = (Path(d[k]) for k in ("temporal", "destino", "respaldo"))
-cuenta = pwd.getpwnam(d["owner"])
+cuenta = pwd.getpwnam(_SP_SERVICE_USER)
+base = Path(os.environ['STORYPULSE_DATA_DIR'])
+carpeta = base / 'sesiones_instagram'
+stage = base.parent / '.storypulse-session-upload'
+if (destino.parent != carpeta or respaldo.parent != carpeta or temporal.parent != stage
+    or not __import__('re').fullmatch(r'[a-zA-Z0-9._]{1,30}\.json',destino.name)):
+    raise RuntimeError('Las rutas de transferencia no corresponden al proyecto.')
+for directorio in [base,carpeta,stage]:
+    if directorio.is_symlink() or not directorio.is_dir():
+        raise RuntimeError('Una carpeta de transferencia es insegura.')
+for archivo in [destino,respaldo]:
+    if archivo.is_symlink():raise RuntimeError('Se rechazó un enlace en las sesiones.')
 prefijo = [] if os.geteuid() == 0 else ["sudo", "-n"]
 def servicio(accion, comprobar=True):
     argumentos = ["systemctl", accion]
@@ -239,7 +251,13 @@ detenido = instalado = correcto = anterior = False
 config_path = config_backup = None
 config_existia = config_instalada = False
 try:
-    contenido = temporal.read_bytes()
+    fd = os.open(temporal,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        info=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>2*1024*1024
+            or info.st_uid!=pwd.getpwnam(d['uploader']).pw_uid or stat.S_IMODE(info.st_mode)!=0o600):
+            raise RuntimeError('El archivo transferido no tiene permisos privados válidos.')
+        contenido=stream.read(2*1024*1024+1)
     if hashlib.sha256(contenido).hexdigest() != d["sha256"]:
         raise RuntimeError("El JSON transferido no coincide con el archivo local.")
     estado = json.loads(contenido)
@@ -254,10 +272,8 @@ try:
     if d["usuario_id"] and uid != d["usuario_id"]: raise RuntimeError("La transferencia pertenece a otra cuenta.")
     if d.get("nueva") and (destino.exists() or destino.is_symlink()):
         raise RuntimeError("El JSON de esa cuenta ya existe en el VPS. Usá RENOVAR_SESSION.bat.")
-    os.chown(temporal, cuenta.pw_uid, cuenta.pw_gid)
-    os.chmod(temporal, 0o600)
     os.chown(destino.parent, cuenta.pw_uid, cuenta.pw_gid)
-    os.chmod(destino.parent, destino.parent.stat().st_mode | 0o700)
+    os.chmod(destino.parent, 0o700)
     servicio("stop")
     detenido = True
     if d.get("registrar"):
@@ -272,7 +288,14 @@ try:
         shutil.copy2(destino, respaldo)
         os.chown(respaldo, cuenta.pw_uid, cuenta.pw_gid)
         os.chmod(respaldo, 0o600)
-    os.replace(temporal, destino)
+    fd, nombre = tempfile.mkstemp(prefix='.instalar-sesion-',suffix='.tmp',dir=destino.parent)
+    privado = Path(nombre)
+    try:
+        with os.fdopen(fd,'wb') as stream:
+            stream.write(contenido);stream.flush();os.fsync(stream.fileno())
+            os.fchown(stream.fileno(),cuenta.pw_uid,cuenta.pw_gid);os.fchmod(stream.fileno(),0o600)
+        os.replace(privado, destino)
+    finally:privado.unlink(missing_ok=True)
     instalado = True
     if d.get("registrar"):
         config_instalada = True
@@ -282,6 +305,13 @@ try:
         registrada = next((s for s in sesiones.listar_sesiones() if s.id == d['sesion_id']), None)
         if registrada is None or registrada.archivo.resolve() != destino.resolve():
             raise RuntimeError('No se confirmó el registro de la sesión nueva en el VPS.')
+    _sp_permisos_sesiones()
+    fd=os.open(destino,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(fd)
+        if info.st_uid!=cuenta.pw_uid or stat.S_IMODE(info.st_mode)!=0o600:
+            raise RuntimeError('No se confirmó la protección del JSON instalado.')
+    finally:os.close(fd)
     servicio("restart")
     time.sleep(3)
     servicio("is-active")
@@ -297,7 +327,9 @@ except BaseException:
         os.replace(respaldo, destino)
     elif instalado and not anterior:
         destino.unlink(missing_ok=True)
-    if detenido: servicio("restart", comprobar=False)
+    if detenido:
+        _sp_permisos_sesiones()
+        servicio("restart", comprobar=False)
     raise
 finally:
     temporal.unlink(missing_ok=True)
@@ -310,12 +342,13 @@ if correcto: print(d["marca"], flush=True)
 def crear_script_transferencia(conexion: Conexion, sesion: SesionLocal, frase_file: Path | None, identificador: str,
                                *, nueva: bool = False, registrar: bool = False):
     carpeta = PurePosixPath(conexion.remote_dir) / "sesiones_instagram"
+    stage = PurePosixPath(conexion.remote_dir).parent / '.storypulse-session-upload'
     destino = carpeta / sesion.archivo.name
-    temporal = carpeta / f".{sesion.archivo.name}.renovar.{identificador}.tmp"
+    temporal = stage / f".{sesion.archivo.name}.renovar.{identificador}.tmp"
     respaldo = carpeta / f".{sesion.archivo.name}.antes.{identificador}.tmp"
     marca = f"STORYPULSE_RENOVADA_{identificador}"
     datos = {"temporal": str(temporal), "destino": str(destino), "respaldo": str(respaldo),
-             "owner": conexion.remote_owner, "servicio": conexion.service_name,
+             "owner": conexion.remote_owner, "uploader": conexion.vps_user, "servicio": conexion.service_name,
              "sha256": huella_archivo(sesion.archivo)[1], "usuario_id": sesion.usuario_id, "marca": marca}
     if nueva:
         datos["nueva"] = True
@@ -323,11 +356,11 @@ def crear_script_transferencia(conexion: Conexion, sesion: SesionLocal, frase_fi
         datos.update(registrar=True, sesion_id=sesion.id, username=sesion.username)
     payload = base64.b64encode(json.dumps(datos).encode()).decode("ascii")
     codigo = "DATOS=" + repr(payload) + "\n" + DEPLOY_REMOTO
-    fuente = base64.b64encode(codigo.encode()).decode("ascii")
-    comando = comando_python_remoto(conexion, "import base64;exec(base64.b64decode(" + repr(fuente) + "))")
-    preparar = "from pathlib import Path; p=Path(" + repr(str(carpeta)) + "); "
-    preparar += "assert not p.is_symlink(), 'La carpeta de sesiones no puede ser un enlace'; "
-    preparar += "p.mkdir(mode=0o700, parents=False, exist_ok=True)"
+    comando = comando_administrativo(conexion,codigo)
+    preparar = ('import os,stat;from pathlib import Path;p=Path('+repr(str(stage))+');'
+        'p.mkdir(mode=0o700,exist_ok=True);s=p.lstat();'
+        'assert stat.S_ISDIR(s.st_mode) and not stat.S_ISLNK(s.st_mode) and s.st_uid==os.getuid();'
+        'p.chmod(0o700)')
     lineas = ["call " + comando_python_remoto(conexion, preparar),
               f"put -transfer=binary -resumesupport=off -permissions=600 {comillas_winscp(str(sesion.archivo))} {comillas_winscp(str(temporal))}",
               "call " + comando]

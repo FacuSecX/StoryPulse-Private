@@ -1,5 +1,5 @@
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================
@@ -116,6 +116,7 @@ def _load_notice(chat_id: int) -> str | None:
 
 def _save_notice(chat_id: int, run_id: str) -> None:
     temporary = NOTICES_FILE.with_name('.backup-notices.' + uuid.uuid4().hex + '.tmp')
+    # No sobrescribir un archivo que no pertenezca al usuario actual.
     if NOTICES_FILE.exists() or NOTICES_FILE.is_symlink():
         info = NOTICES_FILE.lstat()
         if not stat.S_ISREG(info.st_mode) or (os.name == 'posix' and info.st_uid != os.geteuid()):
@@ -157,6 +158,7 @@ def _download_url(status: dict | None) -> str | None:
     value = last.get('download_url')
     if not isinstance(value, str):
         return None
+    # No folders, credentials, redirects, alternate hosts or query parameters.
     if re.fullmatch(r'https://mega\.nz/file/[A-Za-z0-9_-]{8}#[A-Za-z0-9_-]{43}', value):
         return value
     return None
@@ -232,6 +234,10 @@ def _progress(status: dict, tz) -> str:
 def _finished(status: dict, tz) -> str:
     if status.get('state') != 'success':
         safe_errors = {
+            'ERROR de autenticación en MEGA. No se pudo renovar la sesión con las credenciales configuradas.':
+                '❌ ERROR de autenticación en MEGA. No se pudo renovar la sesión. Revisá las credenciales configuradas para MEGA. Se conserva el backup anterior.',
+            'No se pudo iniciar sesión en MEGA. Revisá las credenciales protegidas.':
+                '❌ ERROR de autenticación en MEGA. Revisá las credenciales del servidor. Se conserva el backup anterior.',
             'No hay espacio local suficiente para crear la copia.':
                 '❌ No hay espacio libre suficiente en el servidor para crear el backup.',
             'No hay espacio suficiente en MEGA; la copia anterior se conserva.':
@@ -569,6 +575,7 @@ async def _refresh_download_menu(application, status) -> None:
                                expected_generation=watch['generation'], reply_markup=menu(status))
     except TelegramError:
         return
+    # A callback can have installed a newer watch while the HTTP edit waited.
     if runtime.get('download_menu') is not watch:
         return
     if updated:
@@ -594,6 +601,8 @@ async def _edit_progress(application, watch: dict, text: str) -> None:
             watch['last_text'] = text
             return
         try:
+            # El gestor comprueba el destino y edita bajo el mismo bloqueo que
+            # usa la navegación: una respuesta tardía no puede revivir botones.
             await editor(watch['chat_id'], watch['message_id'], text,
                          expected_generation=generation, reply_markup=_back())
             watch['last_text'] = text
@@ -601,6 +610,7 @@ async def _edit_progress(application, watch: dict, text: str) -> None:
             pass
         return
     if callable(active) and watch.get('navigation', True):
+        # Una respuesta tardía nunca revive los botones de un menú retirado.
         if not active(watch['chat_id'], watch['message_id']):
             watch['last_text'] = text
             return
@@ -611,6 +621,7 @@ async def _edit_progress(application, watch: dict, text: str) -> None:
                                                              or watch.get('navigation', True) else None))
         watch['last_text'] = text
     except TelegramError:
+        # Un mensaje borrado no debe impedir el aviso final.
         pass
 
 
@@ -681,6 +692,7 @@ async def iniciar(application, authorized_chat_id: int, tz) -> None:
     chat_id = int(authorized_chat_id)
     saved = await asyncio.to_thread(_load_notice, chat_id)
     status = await asyncio.to_thread(_read_status)
+    # El arranque nunca vuelve a anunciar un resultado histórico.
     if status and status.get('state') in {'success', 'error'}:
         saved = status.get('run_id') or saved
     application.bot_data[RUNTIME_KEY] = {

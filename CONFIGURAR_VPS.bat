@@ -1,4 +1,10 @@
 @echo off
+REM ==========================================
+REM StoryPulse Private v4.0
+REM Created by FacuSecX
+REM https://github.com/FacuSecX/StoryPulse-Private
+REM ==========================================
+
 setlocal
 chcp 65001 >nul
 title StoryPulse - Configurar conexion compartida al VPS

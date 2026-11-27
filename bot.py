@@ -1,12 +1,14 @@
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================
 
+# bot.py
 from __future__ import annotations
 
 from job_fallback import scoped_operation
+from group_schedule_variable import VariableSchedules, active_group_ids, active_profile_names
 from contextvars import ContextVar
 from navigation_intents import propose_intents
 from navigation_ui import NavigationManager, NavigationView, StaleMenu
@@ -312,6 +314,8 @@ def _comprobar_sesion_web_real() -> dict[str, object]:
     except (OSError, ValueError):
         pass
 
+    # No buscar palabras sueltas en las publicaciones: una descripción puede
+    # mencionar CAPTCHA o challenge sin que la sesión tenga ningún problema.
     comprobar_dom = r"""() => {
         const visible = el => !!el && el.getClientRects().length > 0 &&
             getComputedStyle(el).visibility !== 'hidden';
@@ -347,6 +351,9 @@ def _comprobar_sesion_web_real() -> dict[str, object]:
             page = context.new_page()
 
             def procesar_response(response) -> None:
+                # Respuestas opcionales fallidas no invalidan un feed visible.
+                # Se leen datos ya recibidos para identificar la cuenta; no se
+                # hacen consultas adicionales de Stories ni de publicaciones.
                 try:
                     if not re.match(r"https://(?:[a-z0-9-]+\.)?instagram\.com/", response.url, re.I):
                         return
@@ -405,10 +412,14 @@ def _comprobar_sesion_web_real() -> dict[str, object]:
                     dom.get("publicaciones") or dom.get("historias") or dom.get("feed_vacio")
                 ))
                 alertas = "\n".join(str(item).casefold() for item in dom.get("alertas", []))
+                # Un aviso explícito de fallo del feed invalida una carga
+                # parcial, aunque ya haya publicaciones renderizadas.
                 if any(indicador in alertas for indicador in (
                     "couldn't refresh feed", "couldn’t refresh feed", "no se pudo actualizar el feed",
                 )):
                     raise RuntimeError("Instagram mostró un error y no cargó el feed normalmente.")
+                # La portada debe mostrar contenido además de navegación: un
+                # HTTP 200 o la presencia de cookies por sí solos no bastan.
                 if feed_visible:
                     if not usernames:
                         try:
@@ -491,6 +502,7 @@ def _estado_sesiones_feed(progress_callback=None, detener=None) -> list[dict[str
                              'ultimo_error_tipo': None, 'detalle': 'Feed autenticado visible; sesión correcta.',
                              'remoto': remoto}
             except Exception as error:
+                # Si cambió la pausa antes de crear el contexto, no diagnosticarla como CAPTCHA.
                 pausa = estado_pausa_sesion(sesion.id)
                 resultado = {**base, 'pausada': pausa is not None, 'disponible': False,
                              'ultimo_error_tipo': _tipo_error_estado_feed(error),
@@ -567,6 +579,7 @@ async def enviar_menu_al_final(
         return await query.send(texto, move_to_end=True, disable_notification=True, **opciones)
     anterior = query.message
     chat_id = int(anterior.chat.id) if anterior is not None else AUTHORIZED_CHAT_ID
+    # Enviar primero: si Telegram falla, el mensaje anterior sigue disponible.
     nuevo = await enviar_texto_bot(
         context, chat_id=chat_id, text=texto, temporal=False,
         disable_notification=True, **opciones,
@@ -574,6 +587,7 @@ async def enviar_menu_al_final(
     if anterior is None:
         return nuevo
 
+    # Los botones pueden estar en un mensaje multimedia: conservarlo siempre.
     if getattr(anterior, "text", None) is not None:
         try:
             borrado = await context.bot.delete_message(
@@ -700,6 +714,7 @@ async def borrar_textos_chat(
         except BadRequest as error:
             detalle = str(error).lower()
             if "message to delete not found" in detalle or "message not found" in detalle:
+                # Ya estaban borrados: no deben volver a intentarse.
                 pass
             elif any(texto in detalle for texto in (
                 "message can't be deleted", "message cannot be deleted", "48 hours",
@@ -720,6 +735,7 @@ async def borrar_textos_chat(
         for inicio in range(0, len(candidatos), 100):
             await procesar(candidatos[inicio:inicio + 100])
     except TelegramError as error:
+        # Conservar los registros pendientes para poder reintentar después.
         resultado["interrumpida"] = True
         logger.warning("LIMPIAR CHAT: se interrumpió el borrado chat_id=%s: %s", chat_id, error)
 
@@ -904,12 +920,14 @@ def mensaje_error_instagram(
 
     detalle = str(error).strip() or repr(error)
 
+    # Evitar que por accidente un token termine visible en Telegram.
     if BOT_TOKEN:
         detalle = detalle.replace(
             BOT_TOKEN,
             "[TOKEN OCULTO]",
         )
 
+    # El mensaje de Telegram no necesita un traceback completo.
     detalle = detalle[:1200]
 
     ahora = datetime.now(TZ).strftime(
@@ -1697,6 +1715,9 @@ def usernames_con_programacion_activa() -> set[str]:
                 ).casefold()
             )
 
+    activas.update(db.clave_programacion_grupo(gid)
+                   for gid in active_group_ids(db, AUTHORIZED_CHAT_ID))
+    activas.update(active_profile_names(db, AUTHORIZED_CHAT_ID))
     return activas
 
 
@@ -1725,6 +1746,7 @@ def menu_destinos_programacion() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("👤 Programaciones individuales", callback_data="schedules_individual")],
         [InlineKeyboardButton("👥 Programaciones de grupos", callback_data="schedules_groups")],
+        [InlineKeyboardButton("🎲 Programaciones variables", callback_data="vg:menu")],
         [InlineKeyboardButton("📋 Ver programaciones", callback_data="sched_list")],
         [InlineKeyboardButton("‹ Menú principal", callback_data="menu")],
     ])
@@ -1766,8 +1788,10 @@ def validar_destino_flujo(context) -> bool:
     grupo_id = db.grupo_id_desde_clave(username)
     if grupo_id is not None:
         grupo = db.obtener_grupo_cuentas(AUTHORIZED_CHAT_ID, grupo_id)
-        return grupo is not None and bool(integrantes_programables(grupo))
-    return buscar_cuenta(username) is not None
+        return (grupo is not None and bool(integrantes_programables(grupo))
+                and grupo_id not in active_group_ids(db, AUTHORIZED_CHAT_ID))
+    return (buscar_cuenta(username) is not None
+            and username not in active_profile_names(db, AUTHORIZED_CHAT_ID))
 
 
 async def callback_destinos_programacion(context, query, data: str) -> bool:
@@ -1836,6 +1860,8 @@ async def callback_destinos_programacion(context, query, data: str) -> bool:
             await query.edit_message_text(texto_detalle_programacion(existente), parse_mode="HTML",
                                           reply_markup=menu_detalle_programacion(existente))
             return True
+        # Compatibilidad con los botones normales/variables enviados antes del cambio.
+        # Los grupos siempre conservan las preferencias de cada perfil.
         context.user_data.clear()
         context.user_data.update({SCHED_USERNAME: username, SCHED_MODALIDAD: "normal"})
         await query.edit_message_text(
@@ -1878,6 +1904,7 @@ def menu_programaciones(modalidad: str | None = None) -> InlineKeyboardMarkup:
             )
         )
 
+    # Cuentas disponibles en grilla de dos columnas.
     for posicion in range(
         0,
         len(botones),
@@ -1946,6 +1973,8 @@ def menu_lista_programaciones(
     filas = []
     botones = []
 
+    # Ordenar por el nombre visible de la cuenta.
+    # casefold() evita diferencias entre mayúsculas/minúsculas.
     rows_ordenadas = sorted(
         rows,
         key=lambda row: (
@@ -1972,6 +2001,7 @@ def menu_lista_programaciones(
 
         botones.append(
             boton_cuenta(
+                # Una clave de grupo no es un username de Instagram.
                 {} if db.grupo_id_desde_clave(username) is not None
                 else buscar_cuenta(username) or {},
                 f"{estado} {nombre}",
@@ -1981,6 +2011,7 @@ def menu_lista_programaciones(
             )
         )
 
+    # Grilla de dos columnas.
     for posicion in range(
         0,
         len(botones),
@@ -2763,6 +2794,10 @@ def consultar_historias_variables(chat_id: int, username: str, user_id: int | No
         return ejecutar_con_sesiones(username, consultar, orden_sesion_ids=orden,
                                      conservar_preferida=True)
     finally:
+        # Incluso un turno sin Stories o con todos los intentos fallidos avanza.
+        # Si una habitual de respaldo queda fuera de la lista elegida,
+        # consumir el turno de la lista igualmente. La cuenta realmente
+        # usada queda registrada en ultima_sesion_exitosa del perfil.
         paso_rotacion = sesion_exitosa if sesion_exitosa in orden else orden[0]
         db.registrar_sesion_rotacion(chat_id, username, paso_rotacion)
 
@@ -2791,6 +2826,8 @@ async def revisar_usuario(
       - NO muestra fotos/videos;
       - manda un único aviso silencioso.
     """
+    # Una misma cuenta debe usar siempre la misma clave en la antirepetición,
+    # tanto si llega desde un botón manual como desde una programación antigua.
     username = limpiar_username(username)
 
     cuenta = buscar_cuenta(username)
@@ -2806,6 +2843,8 @@ async def revisar_usuario(
             comprobar_lote_no_detenido()
             programacion = (programacion_grupo if programacion_grupo is not None else
                             db.obtener_programacion(chat_id, username)) if not manual else None
+            # Una programación grupal aporta su preferencia de multimedia, pero la
+            # consulta usa las sesiones del perfil igual que una revisión manual.
             if programacion_grupo is None and programacion is not None and db.modalidad_sesiones_de(programacion) == "variable":
                 opciones = {"modo_descarga": "portada"} if modo == "portada" else {}
                 historias = await asyncio.to_thread(consultar_historias_variables, chat_id, username, user_id, **opciones)
@@ -2815,6 +2854,9 @@ async def revisar_usuario(
                     actualizar_user_id(username, user_id)
                 historias = await asyncio.to_thread(descargar_historias_segun_modo, chat_id, username, user_id, modo)
 
+    # La comprobación y el registro del Story ID deben pertenecer a una única
+    # sección crítica. Así una revisión manual y una automática no pueden ver
+    # simultáneamente el mismo ID como "nuevo" antes de que una lo registre.
     async with STORY_PROCESS_LOCK:
         nuevas = []
         ids_vistos_en_respuesta: set[str] = set()
@@ -2822,6 +2864,7 @@ async def revisar_usuario(
         for historia in historias:
             story_pk = str(historia.story_pk)
 
+            # Defensa ante un mismo elemento repetido dentro de una respuesta.
             if story_pk in ids_vistos_en_respuesta:
                 continue
             ids_vistos_en_respuesta.add(story_pk)
@@ -2872,6 +2915,9 @@ async def revisar_usuario(
                     )
                 )
 
+        # --------------------------------------------------------
+        # AUTOMÁTICO + NOTIFICACIONES DESACTIVADAS
+        # --------------------------------------------------------
         if (
             not manual
             and not notificaciones_activadas
@@ -2879,6 +2925,8 @@ async def revisar_usuario(
             procesadas = 0
 
             for historia in nuevas:
+                # Se vuelve a comprobar inmediatamente antes de procesar.
+                # Dentro de STORY_PROCESS_LOCK nadie puede intercalar otro envío.
                 if db.historia_ya_enviada(
                     chat_id,
                     username,
@@ -2886,6 +2934,7 @@ async def revisar_usuario(
                 ):
                     continue
 
+                # El archivo se conserva para el panel.
                 ruta_para_historia(
                     username,
                     historia,
@@ -2919,6 +2968,11 @@ async def revisar_usuario(
 
             return ResultadoRevision(procesadas, len(fallos_portada)) if modo == "portada" else procesadas
 
+        # --------------------------------------------------------
+        # MANUAL O AUTOMÁTICO + NOTIFICACIONES ACTIVADAS
+        # --------------------------------------------------------
+        # El aviso automático se envía sólo después de haber fijado, bajo el
+        # mismo lock, cuáles son realmente las Stories nuevas.
         if not manual:
             await enviar_texto_bot(context,
                 borrar_en=AVISO_BORRADO_SEGUNDOS,
@@ -2933,6 +2987,7 @@ async def revisar_usuario(
         procesadas = 0
 
         for historia in nuevas:
+            # Segunda comprobación defensiva inmediatamente antes del envío.
             if db.historia_ya_enviada(
                 chat_id,
                 username,
@@ -2961,6 +3016,7 @@ async def revisar_usuario(
                 )
                 continue
 
+            # Se registra el message_id para el botón BORRAR MULTIMEDIA.
             try:
                 db.registrar_multimedia_telegram(
                     chat_id,
@@ -2982,6 +3038,9 @@ async def revisar_usuario(
                     getattr(mensaje, "message_id", "?"),
                 )
 
+            # Sólo se marca como procesada después de que Telegram confirmó
+            # correctamente el envío. Una falla de Telegram no bloquea una
+            # Story nueva para el próximo intento.
             db.registrar_historia(
                 chat_id,
                 username,
@@ -2991,6 +3050,36 @@ async def revisar_usuario(
             procesadas += 1
 
         return ResultadoRevision(procesadas, len(fallos_portada)) if modo == "portada" else procesadas
+
+
+async def borrar_avance_grupo(context, mensaje) -> None:
+    """Retira solo el aviso de progreso; no cambia el resumen ni su temporizador."""
+    if (mensaje is None or not isinstance(getattr(mensaje, 'text', None), str)
+            or getattr(mensaje, 'effective_attachment', None) is not None):
+        return
+    chat_id, message_id = int(mensaje.chat.id), int(mensaje.message_id)
+    try:
+        protegidos = await asyncio.to_thread(db.ids_multimedia_protegida_chat, chat_id)
+    except Exception:
+        logger.exception('No se pudo comprobar el aviso de progreso del grupo.')
+        return
+    if message_id in protegidos:
+        return
+    try:
+        if not await context.bot.delete_message(chat_id=chat_id, message_id=message_id):
+            raise NetworkError('Telegram no confirmó el borrado del progreso.')
+    except BadRequest as error:
+        if not any(texto in str(error).lower() for texto in ('message to delete not found', 'message not found')):
+            programar_borrado_aviso(context, mensaje, segundos=1, controles_retirados=True)
+            return
+    except TelegramError:
+        programar_borrado_aviso(context, mensaje, segundos=1, controles_retirados=True)
+        return
+    cancelar_borrado_aviso(context, chat_id, message_id)
+    try:
+        db.eliminar_registros_chat_limpiables(chat_id, [message_id])
+    except Exception:
+        logger.exception('No se pudo retirar el registro del progreso del grupo.')
 
 
 async def _revisar_cuentas_grupo_lote(
@@ -3017,6 +3106,7 @@ async def _revisar_cuentas_grupo_lote(
             return
         titulo = grupo["nombre"] if grupo is not None else "favoritas"
         miembros = set(grupo["usuarios"]) if grupo is not None else None
+        # Una marca representa un perfil, aunque un archivo antiguo lo repita.
         cuentas = {}
         for cuenta in cargar_cuentas():
             if (cuenta["username"] in miembros if miembros is not None else cuenta.get("destacada") is True):
@@ -3040,7 +3130,9 @@ async def _revisar_cuentas_grupo_lote(
 
         async def mostrar_avance(texto: str, *, final: bool = False) -> None:
             if final:
+                anterior = query.message
                 await enviar_menu_al_final(context, query, texto, reply_markup=menu_grupos())
+                await borrar_avance_grupo(context, anterior)
                 return
             try:
                 async with control.edicion:
@@ -3079,12 +3171,17 @@ async def _revisar_cuentas_grupo_lote(
                 continue
             await mostrar_avance(texto_avance(f"⏳ Revisando {titulo}: @{username}"))
 
+            # Reutilizar la revisión individual conserva la selección de sesión,
+            # sus respaldos, el guardado, el envío y la antirrepetición global.
             tarea_revision = asyncio.create_task(revisar_usuario(
                 context, AUTHORIZED_CHAT_ID, username, manual=True,
             ))
             try:
                 cantidad = await asyncio.shield(tarea_revision)
             except asyncio.CancelledError:
+                # Un hilo de Playwright no se detiene al cancelar un callback.
+                # Esperar el perfil actual antes de liberar el lote evita solapes;
+                # los siguientes perfiles ya no se ejecutan.
                 while not tarea_revision.done():
                     try:
                         await asyncio.shield(tarea_revision)
@@ -3127,6 +3224,7 @@ async def _revisar_cuentas_grupo_lote(
 
 
 async def revisar_cuentas_destacadas(context: ContextTypes.DEFAULT_TYPE, query) -> None:
+    # Mantener el callback anterior para los botones de favoritas ya enviados.
     await revisar_cuentas_grupo(context, query)
 
 
@@ -3148,6 +3246,7 @@ async def ejecucion_programada(
     if row is None or not bool(row["activa"]):
         return
 
+    programaciones_variables(context.application).store.record_start()
     if db.grupo_id_programacion(row) is not None:
         await ejecutar_grupo_programado(context, row)
         return
@@ -3176,6 +3275,7 @@ async def ejecucion_programada(
         )
 
 
+# Navigation state is separate from form data, which legacy menus clear freely.
 COMANDOS_NAVEGACION = (
     ('start', 'Abrir el menú principal', 'menu'),
     ('agregar', 'Agregar un perfil de Instagram', 'add'),
@@ -3200,6 +3300,7 @@ def _datos_navegacion(context):
     application = getattr(context, 'application', None)
     if application is not None:
         return application.bot_data
+    # Presentation helpers are also usable with a standalone context.
     if not hasattr(context, '_navigation_data'):
         context._navigation_data = {}
     return context._navigation_data
@@ -3305,6 +3406,7 @@ class ContextoTrabajoNavegacion:
 
 async def _despachar_navegacion(update, context, vista, data):
     if _accion_larga(data):
+        # Keep Telegram responsive; existing locks and batch controls own work.
         trabajo = ContextoTrabajoNavegacion(context)
         context.application.create_task(ejecutar_accion(trabajo, vista, data, update=update), update=update)
     else:
@@ -3316,8 +3418,8 @@ def texto_ayuda_navegacion():
     lineas.extend('/' + comando + ' — ' + descripcion for comando, descripcion, _ in COMANDOS_NAVEGACION)
     lineas.extend([
         '', 'También podés escribir, por ejemplo:',
-        '• revisar historias @usuario', '• revisar grupo ejemplo',
-        '• programar revisión de @usuario', '• descargar publicaciones de @usuario',
+        '• revisar historias ceci', '• revisar grupo nacional',
+        '• programar revisión de kalu', '• descargar publicaciones de @usuario',
         '', 'Busco entre los perfiles y grupos guardados. Si hay errores o varias coincidencias, '
         'te muestro opciones para confirmar. No inicio consultas a Instagram antes de que elijas.',
         '', 'Si estás completando un formulario, el texto sigue siendo la respuesta a ese formulario. '
@@ -3361,7 +3463,7 @@ async def proponer_desde_texto(update, context, texto, *, hint=None):
     if not propuestas:
         await vista.edit_message_text(
             'No pude identificar una acción y un destino con suficiente claridad.\n\n'
-            'Probá «revisar historias @usuario», «revisar grupo ejemplo» o elegí una opción del menú. '
+            'Probá «revisar historias ceci», «revisar grupo nacional» o elegí una opción del menú. '
             'Para ver los accesos disponibles, usá /ayuda.',
             reply_markup=menu_principal(),
         )
@@ -3413,6 +3515,7 @@ async def callback_sugerencia(update, context):
         almacen.pop(AUTHORIZED_CHAT_ID, None)
         await query.answer('Ese destino ya no está disponible.')
         return
+    # Consume before any await: repeated deliveries cannot start a second job.
     almacen.pop(AUTHORIZED_CHAT_ID, None)
     try:
         vista = await manager.begin(AUTHORIZED_CHAT_ID, source_message=query.message, callback=query)
@@ -3425,6 +3528,7 @@ async def callback_sugerencia(update, context):
 
 
 async def publicar_comandos_navegacion(application):
+    # Publishing shortcuts grants no authorization: each handler validates it.
     from telegram import BotCommandScopeChat, MenuButtonCommands
     try:
         await application.bot.set_my_commands(
@@ -3504,6 +3608,9 @@ async def callback_grupos(context: ContextTypes.DEFAULT_TYPE, query, data: str) 
             if db.obtener_programacion(AUTHORIZED_CHAT_ID, db.clave_programacion_grupo(grupo_id)) is not None:
                 eliminar_jobs_usuario(context.application, AUTHORIZED_CHAT_ID, db.clave_programacion_grupo(grupo_id))
             db.eliminar_grupo_cuentas(AUTHORIZED_CHAT_ID, grupo_id)
+            variables = programaciones_variables(context.application)
+            variables.store.delete(AUTHORIZED_CHAT_ID, grupo_id)
+            variables.unregister(grupo_id)
             await query.edit_message_text(f"✅ Grupo eliminado: {grupo['nombre']}.", reply_markup=menu_grupos())
         else:
             await query.edit_message_text(
@@ -3599,6 +3706,9 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
     """Shared action path for authorized buttons, shortcuts and confirmations."""
+    if data.startswith(("vg:", "vp:")):
+        await programaciones_variables(context.application).callback(context, query, data)
+        return
     if data == 'navigation_help':
         await query.edit_message_text(texto_ayuda_navegacion(), reply_markup=menu_principal())
         return
@@ -3981,6 +4091,7 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
 
         try:
             try:
+                # Comparte con Stories la selección y asociación de sesiones.
                 async with IG_LOCK:
                     resultado = await asyncio.to_thread(
                         descargar_publicaciones,
@@ -4190,6 +4301,7 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
     if data.startswith("dedupe_reset_confirm:"):
         partes = data.split(":", 2)
         username = limpiar_username(partes[1])
+        # Los botones de la versión anterior conservan el reseteo completo.
         codigo = partes[2] if len(partes) == 3 else "todo"
         if codigo not in ANTIREPETICION_TIPOS:
             await query.edit_message_text(
@@ -4393,6 +4505,8 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
                 progreso_estado.update(datos)
 
         def actualizar_accesos_desde_paginas() -> dict:
+            # El navegador se crea al verificar el primer perfil bajo la
+            # sesión elegida y se reutiliza durante todo el lote.
             with comprobar_perfiles_desde_pagina() as verificar:
                 return actualizar_accesos_sesion(
                     elegida.id,
@@ -4443,6 +4557,8 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
                     try:
                         resultado = await asyncio.shield(tarea_accesos)
                     except asyncio.CancelledError:
+                        # Cancelar el callback no detiene el hilo. Conservar el
+                        # bloqueo hasta que termine evita consultas solapadas.
                         while not tarea_accesos.done():
                             try:
                                 await asyncio.shield(tarea_accesos)
@@ -4568,6 +4684,9 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
             username,
         )
 
+        variables = programaciones_variables(context.application).profiles()
+        variables.store.delete(AUTHORIZED_CHAT_ID, username)
+        variables.unregister(username)
         await query.edit_message_text(
             f"✅ @{username} eliminada.",
             reply_markup=menu_gestion(),
@@ -5152,6 +5271,17 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
             row["activa"]
         )
 
+        grupo_id_variable = db.grupo_id_programacion(row)
+        if nueva:
+            controller = programaciones_variables(context.application)
+            variable = (controller.store.get(AUTHORIZED_CHAT_ID, grupo_id_variable)
+                        if grupo_id_variable is not None else controller.profiles().store.get(AUTHORIZED_CHAT_ID, username))
+            if variable and variable['activa']:
+                await query.edit_message_text(
+                    'Pausá primero la programación variable de este destino.',
+                    reply_markup=menu_destinos_programacion())
+                return
+
         db.cambiar_estado_programacion(
             AUTHORIZED_CHAT_ID,
             username,
@@ -5434,6 +5564,7 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
             )
             return
 
+        # Avisamos inmediatamente para que Telegram no parezca congelado.
         try:
             await query.edit_message_text(
                 (
@@ -5449,6 +5580,8 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
         ya_no_existen: list[int] = []
         fallidos: list[tuple[int, str]] = []
 
+        # Se hace uno por uno para saber exactamente qué ID aceptó
+        # Telegram y no depender de una respuesta global del lote.
         for posicion, message_id in enumerate(
             message_ids,
             start=1,
@@ -5480,6 +5613,9 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
                 detalle = str(error)
                 detalle_lower = detalle.lower()
 
+                # Si Telegram dice que el mensaje ya no existe,
+                # limpiamos también el registro local porque no hay
+                # nada más que borrar.
                 if (
                     "message to delete not found" in detalle_lower
                     or "message not found" in detalle_lower
@@ -5507,6 +5643,8 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
                         detalle,
                     )
 
+            # Evita disparar muchas operaciones seguidas cuando hay
+            # decenas de mensajes registrados.
             if posicion < len(message_ids):
                 await asyncio.sleep(0.08)
 
@@ -5530,6 +5668,7 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
         )
 
         if fallidos:
+            # Mostrar sólo el primer error evita llenar el chat.
             primer_id, primer_error = fallidos[0]
             texto += (
                 "\n\n<b>Primer error:</b>\n"
@@ -5585,6 +5724,7 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
                         anterior = texto
                     except TelegramError:
                         logger.warning("No se pudo actualizar el progreso de Estado.")
+                # Sólo regula las ediciones de Telegram; no pausa sesiones.
                 await asyncio.sleep(2)
 
         tarea_progreso = asyncio.create_task(refrescar_estado())
@@ -5597,6 +5737,8 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
                     estados = await asyncio.shield(tarea_estado)
                 except asyncio.CancelledError:
                     detener.set()
+                    # Mantener el bloqueo hasta que el navegador termine evita
+                    # solapar el hilo cancelado con otra consulta de Instagram.
                     await asyncio.shield(tarea_estado)
                     raise
         except Exception as error:
@@ -5639,6 +5781,7 @@ async def ejecutar_accion(context, query, data: str, *, update=None) -> None:
             partes.append(texto)
             texto = cabecera
         partes.append(texto + resumen)
+        # Cada entrada conserva su HTML completo, sin omitir ninguna sesión.
         await query.edit_message_text(
             partes[0], parse_mode="HTML",
             reply_markup=menu_estado() if len(partes) == 1 else None,
@@ -5781,6 +5924,10 @@ async def recibir_texto(
                     username,
                 )
 
+                # Criterio estricto para perfiles privados:
+                # sólo se agrega si la propia comprobación de acceso confirma
+                # explícitamente following=True. Si devuelve False o None,
+                # se considera que la sesión no tiene acceso suficiente.
                 if (
                     bool(perfil.get("is_private"))
                     and perfil.get("following") is not True
@@ -5889,6 +6036,9 @@ async def recibir_texto(
             context.user_data[SCHED_INTERVAL_HOURS]
         )
 
+        # Evita que dos programaciones activas compartan el mismo minuto.
+        # Se revisan tanto los intervalos como los horarios fijos existentes.
+        # Las programaciones pausadas no reservan ningún minuto.
         conflicto_username: str | None = None
         conflicto_detalle: str | None = None
 
@@ -5974,6 +6124,10 @@ async def recibir_texto(
                                   reply_markup=menu_destinos_programacion())
             return
 
+        # El ancla conserva la hora actual y sustituye solamente el minuto.
+        # La DB suma el intervalo completo desde esta ancla, por lo que:
+        # 13:45 + intervalo 1 h + minuto 46 -> 14:46
+        # 13:45 + intervalo 2 h + minuto 46 -> 15:46
         ahora_local = datetime.now(TZ)
         inicio_local = ahora_local.replace(
             minute=minuto,
@@ -6174,6 +6328,14 @@ async def error_global(
         )
 
 
+def programaciones_variables(application):
+    scheduler = application.bot_data.get('group_variable_scheduler')
+    if scheduler is None:
+        scheduler = VariableSchedules(globals(), application)
+        application.bot_data['group_variable_scheduler'] = scheduler
+    return scheduler
+
+
 async def post_init(application: Application) -> None:
     db.inicializar()
     await sincronizar_jobs_pausas(application)
@@ -6197,6 +6359,7 @@ async def post_init(application: Application) -> None:
         "Programaciones restauradas: %s",
         len(db.listar_programaciones_activas()),
     )
+    await programaciones_variables(application).restore()
 
 
 def menu_detener_lote(control):
@@ -6225,6 +6388,7 @@ async def callback_lotes(update, context):
     if not autorizado(update) or (query.data or '').startswith('batch_stop:'):
         await callback(update, context)
         return
+    # Application supervisa errores y espera estas tareas al apagar el bot.
     context.application.create_task(callback(update, context), update=update)
 
 
@@ -6491,7 +6655,7 @@ async def actualizar_asociaciones_bot(context, query, *, reintentar=False, sesio
 
 
 @scoped_operation
-async def ejecutar_grupo_programado(context, row):
+async def ejecutar_grupo_programado(context, row, *, miembros_override=None, obtener_vigente=None):
     chat_id, grupo_id = int(row['chat_id']), db.grupo_id_programacion(row)
     clave = str(row['username'])
     identidad = (chat_id, grupo_id)
@@ -6500,10 +6664,11 @@ async def ejecutar_grupo_programado(context, row):
         return
     grupo = db.obtener_grupo_cuentas(chat_id, grupo_id)
     if grupo is None:
-        db.eliminar_programacion(chat_id, clave)
-        eliminar_jobs_usuario(context.application, chat_id, clave)
+        if obtener_vigente is None:
+            db.eliminar_programacion(chat_id, clave)
+            eliminar_jobs_usuario(context.application, chat_id, clave)
         return
-    miembros = integrantes_programables(grupo)
+    miembros = integrantes_programables(grupo) if miembros_override is None else list(miembros_override)
     control = registrar_lote(chat_id, 'grupo_programado', grupo['nombre'], len(miembros), grupo_id)
     GRUPOS_PROGRAMADOS_EN_CURSO.add(identidad)
     revisados = nuevas = vacios = fallos = omitidos = sin_sesion = 0
@@ -6526,7 +6691,7 @@ async def ejecutar_grupo_programado(context, row):
             for username in miembros:
                 if control.detener.is_set():
                     break
-                vigente = db.obtener_programacion(chat_id, clave)
+                vigente = db.obtener_programacion(chat_id, clave) if obtener_vigente is None else obtener_vigente()
                 actual = db.obtener_grupo_cuentas(chat_id, grupo_id)
                 if vigente is None or not bool(vigente['activa']) or actual is None:
                     control.detener.set()
@@ -6572,12 +6737,7 @@ async def ejecutar_grupo_programado(context, row):
     finally:
         LOTES_EN_CURSO.pop(control.token, None)
         GRUPOS_PROGRAMADOS_EN_CURSO.discard(identidad)
-        if mensaje is not None:
-            try:
-                await context.bot.edit_message_reply_markup(chat_id=chat_id, message_id=mensaje.message_id, reply_markup=None)
-                programar_borrado_aviso(context, mensaje, controles_retirados=True)
-            except TelegramError:
-                logger.warning('No se pudo retirar el control del grupo programado.')
+        await borrar_avance_grupo(context, mensaje)
 
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================
@@ -165,7 +165,7 @@ else
     [[ "$ORIGIN" == "$REPOSITORY" || "$ORIGIN" == "${REPOSITORY%.git}" ]] || die 'El destino pertenece a otro repositorio.'
     printf 'Se conserva el clon existente y todos sus datos. No se ejecuta reset/pull automático.\n'
 fi
-[[ -f "$PROJECT_DIR/bot.py" && -f "$PROJECT_DIR/requirements.txt" && -f "$PROJECT_DIR/navigation_ui.py" ]] \
+[[ -f "$PROJECT_DIR/bot.py" && -f "$PROJECT_DIR/requirements.txt" && -f "$PROJECT_DIR/navigation_ui.py" && -f "$PROJECT_DIR/group_schedule_variable.py" && -f "$PROJECT_DIR/session_vps_transport.py" ]] \
     || die 'El repositorio todavía no contiene esta versión. Publicá primero la copia limpia.'
 for target in "$VENV_DIR" "$VENV_DIR/bin" "$BROWSERS_DIR" "$PROJECT_DIR/.env" \
               "$PROJECT_DIR/sesiones_instagram" "$PROJECT_DIR/perfiles_instagram"; do

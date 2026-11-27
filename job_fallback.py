@@ -1,10 +1,10 @@
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================
 
-"""Isolated candidate: bounded metadata recovery scoped to one user operation.
+"""Bounded metadata recovery scoped to one user operation.
 
 No production imports, network, files, account rotation, or persistent preferences.
 Adapters classify their constructed errors; this coordinator never interprets

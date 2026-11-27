@@ -1,5 +1,5 @@
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================
@@ -28,6 +28,11 @@ ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 class BackupError(Exception):
     """Only safe, fixed Spanish messages are surfaced to the bot/log."""
+
+
+class MegaAuthenticationError(BackupError):
+    def __init__(self):
+        super().__init__("ERROR de autenticación en MEGA. No se pudo renovar la sesión con las credenciales configuradas.")
 
 
 def validate_download_url(value: object) -> str:
@@ -514,6 +519,8 @@ class Store:
             if type(old.get("revision")) is int and old["revision"] >= 0:
                 self.status["revision"] = old["revision"]
             self.status["last_success"] = old.get("last_success")
+        # The durable verified manifest wins if a restart occurred between its
+        # commit and publishing the status visible to the bot.
         linked = None
         for record in reversed(self.data['manifest']):
             try:
@@ -531,6 +538,7 @@ class Store:
         if linked is not None:
             self.status['last_success'] = linked
         elif isinstance(self.status['last_success'], dict):
+            # Never resurrect an untracked URL from an obsolete status file.
             self.status['last_success'].pop('download_url', None)
         self.recompute_next()
         self.publish()
@@ -579,6 +587,7 @@ class Store:
             interval = schedule["interval_hours"]
             interval_next = self.data["interval_next"]
             if interval and interval_next and parse_date(interval_next) <= now:
+                # Coalesce downtime into one job; no catch-up storm.
                 previous = parse_date(interval_next)
                 elapsed = (now - previous).total_seconds()
                 periods = int(elapsed // (interval * 3600)) + 1
@@ -605,6 +614,7 @@ class Pipeline:
         return update
 
     def _retain(self, current_id: str) -> None:
+        # Every ID originates from a successful, verified upload in the private manifest.
         with self.store.lock:
             old_ids = [item["id"] for item in self.store.data["manifest"] if item["id"] != current_id]
         for rid in old_ids:
@@ -620,6 +630,7 @@ class Pipeline:
                 return
             if any(item["id"] == pending["id"] for item in self.store.data["manifest"]):
                 raise BackupError("La subida pendiente requiere revisión del manifiesto privado.")
+        # Only the exact new ID returned by our own upload, never a name search.
         self.cloud.delete(pending["id"])
         with self.store.lock:
             self.store.data["pending_upload"] = None
@@ -638,7 +649,8 @@ class Pipeline:
             self.store.publish(state="running", message="Preparando la copia.", progress=0,
                                run_id=run_id, request_id=request_id, filename=filename, stage="prepare",
                                started_at=iso(now), finished_at=None)
-            secret = credentials(self.paths.credentials, self.strict_credentials)
+            loader = getattr(self.cloud, "load_credentials", None)
+            secret = loader() if loader is not None else credentials(self.paths.credentials, self.strict_credentials)
             self.cloud.ensure_session(secret["mega_email"], secret["mega_password"])
             self._cleanup_pending()
             snap = self.snapshot_factory(self.paths.source)
@@ -676,6 +688,8 @@ class Pipeline:
             self.store.publish(stage='link', progress=94, message='Preparando el enlace de descarga de la copia verificada.')
             try:
                 download_url = validate_download_url(self.cloud.export_link(remote))
+            except MegaAuthenticationError:
+                raise
             except Exception:
                 raise BackupError('No se pudo preparar el enlace de descarga; se conserva la copia anterior.') from None
             finished = iso(utcnow())
@@ -701,13 +715,16 @@ class Pipeline:
         except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            if verified:
+            if isinstance(exc, MegaAuthenticationError):
+                message = str(exc)
+            elif verified:
                 message = "La copia nueva está verificada; falta completar la limpieza de copias anteriores."
             elif isinstance(exc, BackupError):
                 message = str(exc)
             else:
                 message = "No se pudo completar la copia. La fuente y la copia anterior se conservan."
             if not verified:
+                # A cleanup failure leaves the exact ID persisted for the next login.
                 with contextlib.suppress(Exception):
                     self._cleanup_pending()
             self.store.publish(state="error", stage="error", message=message, finished_at=iso(utcnow()))
@@ -715,11 +732,13 @@ class Pipeline:
             try:
                 if snap is not None:
                     snap.close()
+                # Only this root-created UUID directory, never the source.
                 if directory.exists():
                     if mounted_under(directory):
                         raise BackupError("El contenedor sigue montado y requiere revisión local.")
                     shutil.rmtree(directory)
             except Exception:
+                # A filesystem/unmount failure must not leave a false success or escape the thread.
                 message = ("La copia remota está verificada; falta limpiar temporales locales."
                            if verified else "No se pudo limpiar el área temporal local. La fuente se conserva.")
                 with contextlib.suppress(Exception):

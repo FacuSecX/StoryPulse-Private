@@ -1,5 +1,5 @@
 # ==========================================
-# StoryPulse Private v3.0
+# StoryPulse Private v4.0
 # Created by FacuSecX
 # https://github.com/FacuSecX/StoryPulse-Private
 # ==========================================
@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from eliminar_session_core import Proyecto, guardar_json, leer_json, ruta_segura
 from renovar_session_vps import cargar_conexion, elegir
 from vps_connection import comando_python_remoto, ejecutar_winscp
+from session_vps_transport import comando_administrativo
 
 BASE = Path(__file__).resolve().parent
 
@@ -31,7 +32,7 @@ from pathlib import Path
 payload = json.loads(base64.b64decode(PAYLOAD))
 try:
     base = Path(payload['base']).resolve()
-    sys.path.insert(0, str(base))
+    sys.path.insert(0, globals().get('_SP_CODE_DIR', str(base)))
     import instagram_sessions as sesiones
     import database as database
     proyecto = Proyecto(base, sesiones.ruta_configuracion(), sesiones.ruta_registro(),
@@ -54,6 +55,7 @@ try:
         if activo() not in ('inactive', 'failed'):
             raise RuntimeError('El servicio no se detuvo completamente.')
     def iniciar():
+        _sp_permisos_sesiones()
         systemctl('start')
         time.sleep(3)
         if activo() != 'active':
@@ -126,6 +128,7 @@ try:
             resultado = {'fase': 'confirmada', 'servicio': activo()}
         else:
             raise RuntimeError('Operación desconocida.')
+    _sp_permisos_sesiones()
     respuesta = {'ok': True, 'resultado': resultado}
 except Exception as error:
     # No devolver traceback ni respuestas de Instagram o contenidos de archivos.
@@ -151,7 +154,7 @@ class VPS:
         source = self.core + "\nPAYLOAD=" + repr(payload) + "\n" + REMOTO
         encoded = base64.b64encode(source.encode()).decode()
         program = "import base64;exec(base64.b64decode(" + repr(encoded) + "))"
-        command = comando_python_remoto(c, program)
+        command = comando_administrativo(c, source)
         try:
             r = ejecutar_winscp(c, ["call " + command], base=self.base, timeout=180)
         except subprocess.TimeoutExpired:
