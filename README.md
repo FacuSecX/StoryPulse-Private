@@ -79,7 +79,7 @@ Ejemplo de una historia recibida con su fecha, hora y Story ID.
 ---
 
 
-## Mejoras v4
+## 🆕 Mejoras v4
 
 Se añadió una modalidad de programación para perfiles individuales y grupos que **aleatoriza los horarios de ejecución** y, en las revisiones grupales, **el orden en que se consultan los perfiles**. Esto busca reducir los patrones repetitivos que Instagram puede identificar como comportamiento automático.
 
@@ -88,7 +88,7 @@ El bot también dispone de **tres métodos para obtener los datos**: si el prime
 En conjunto, estas mejoras buscan darle **mayor autonomía al bot**, ayudándolo a recuperarse de fallos y a mantener las sesiones más estables, con menos intervención manual. Aun así, Instagram puede solicitar una verificación en alguna cuenta.
 
 
-## Seguridad y Backups
+## 💾 Seguridad y Backups 
 
 El instalador permite configurar una cuenta de MEGA para guardar los respaldos. Los backups pueden ejecutarse manualmente o de forma programada: el bot cifra el contenido con VeraCrypt, lo sube a MEGA y actualiza el botón de descarga. También elimina las copias antiguas para liberar espacio. Debe quedar capacidad suficiente para subir el nuevo respaldo antes de borrar el anterior. El plan gratuito de MEGA nos otorga 20 GB de espacio, eso significa que cada backup no debería exceder los 10 GB para poder subir el nuevo y eliminar el anterior.
 
@@ -98,7 +98,7 @@ Desde **Backups → Recuperar clave VC** podés descargar un archivo `.age` con 
 
 
 
-## Sistema multi-autenticación
+## 🛡️ Sistema multi-autenticación 
 
 StoryPulse no inicia sesión con usuario y contraseña cada vez que realiza una consulta. Reutiliza sesiones web autenticadas manualmente y mantiene sus cookies separadas por cuenta.
 
